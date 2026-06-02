@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>数据面板 - 数据5.1-5.31 可视化</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/echarts/5.4.3/echarts.min.js"></script>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f4f7f6;
+            color: #333;
+        }
+        h1 {
+            text-align: center;
+            color: #2c3e50;
+        }
+        .upload-container {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px;
+            background: white;
+            border-radius: 8px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.05);
+        }
+        input[type="file"] {
+            font-size: 16px;
+            padding: 10px;
+        }
+        .dashboard {
+            display: flex;
+            flex-direction: column;
+            gap: 30px;
+        }
+        .chart-card {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.08);
+        }
+        .chart-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid #eee;
+            padding-bottom: 10px;
+        }
+        .chart-header h2 {
+            margin: 0;
+            font-size: 20px;
+            color: #34495e;
+        }
+        .controls {
+            display: flex;
+            gap: 15px;
+            align-items: center;
+        }
+        .controls select {
+            padding: 8px 12px;
+            font-size: 14px;
+            border-radius: 4px;
+            border: 1px solid #bdc3c7;
+            outline: none;
+            cursor: pointer;
+        }
+        
+        /* 筛选区域样式 */
+        .filter-section {
+            margin: 15px 0;
+            padding: 12px;
+            background: #f8f9fa;
+            border-radius: 6px;
+            border: 1px solid #e9ecef;
+        }
+        .filter-header {
+            display: flex;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+        .filter-header h4 {
+            margin: 0 15px 0 0;
+            font-size: 14px;
+            color: #495057;
+        }
+        .filter-btn {
+            background: #fff;
+            border: 1px solid #ced4da;
+            padding: 4px 10px;
+            border-radius: 4px;
+            font-size: 12px;
+            cursor: pointer;
+            margin-right: 8px;
+            color: #495057;
+        }
+        .filter-btn:hover {
+            background: #e9ecef;
+        }
+        .checkbox-group {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .checkbox-group label {
+            font-size: 13px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            color: #2c3e50;
+        }
+        .checkbox-group input {
+            margin-right: 5px;
+            cursor: pointer;
+        }
+
+        .chart-container {
+            width: 100%;
+            height: 400px;
+            margin-top: 10px;
+        }
+    </style>
+</head>
+<body>
+
+    <h1>数据5.1-5.31 可视化看板</h1>
+    <div class="upload-container">
+        <p>请选择你要分析的 <b>.xlsx</b> 原始文件：</p>
+        <input type="file" id="excelFileInput" accept=".xlsx, .xls" />
+    </div>
+
+    <div class="dashboard" id="dashboard">
+        </div>
+
+    <script>
+        // 定义差异化的标准色板（用于常规策略组，避开纯红纯蓝纯橘）
+        const standardPalette = [
+            '#13C2C2', // 青色
+            '#722ED1', // 紫色
+            '#EB2F96', // 玫红
+            '#2ECC71', // 浅绿
+            '#FADB14', // 黄色
+            '#7F8C8D', // 灰色
+            '#8B4513', // 马鞍棕
+            '#008080', // 凫绿
+            '#1ABC9C'  // 绿松石
+        ];
+
+        document.getElementById('excelFileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            const dashboard = document.getElementById('dashboard');
+            dashboard.innerHTML = ''; 
+
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const data = new Uint8Array(event.target.result);
+                const workbook = XLSX.read(data, {type: 'array', cellDates: true});
+
+                workbook.SheetNames.forEach((sheetName, index) => {
+                    const worksheet = workbook.Sheets[sheetName];
+                    let sheetData = XLSX.utils.sheet_to_json(worksheet, { defval: "" });
+                    
+                    if (sheetData.length > 0) {
+                        parseAndRender(sheetData, sheetName, index);
+                    }
+                });
+            };
+            reader.readAsArrayBuffer(file);
+        });
+
+        function parseTimeStr(val) {
+            if (typeof val === 'string' && val.includes(':')) {
+                let parts = val.split(':');
+                if (parts.length === 3) {
+                    return parseInt(parts[0]) * 3600 + parseInt(parts[1]) * 60 + parseInt(parts[2]);
+                }
+            }
+            return val;
+        }
+
+        function formatDate(dateObj) {
+            if (dateObj instanceof Date) {
+                let y = dateObj.getFullYear();
+                let m = (dateObj.getMonth() + 1).toString().padStart(2, '0');
+                let d = dateObj.getDate().toString().padStart(2, '0');
+                return `${y}-${m}-${d}`;
+            }
+            return dateObj;
+        }
+
+        function parseAndRender(data, sheetName, index) {
+            if (sheetName === 'ab') {
+                let dateHeaderIndex = data.findIndex(row => row['平均值'] === '日期');
+                if (dateHeaderIndex !== -1) {
+                    data = data.slice(dateHeaderIndex + 1);
+                    data = data.map(row => {
+                        let newRow = {...row};
+                        newRow['日期'] = row['平均值'];
+                        delete newRow['平均值'];
+                        return newRow;
+                    });
+                }
+            }
+
+            data.forEach(row => {
+                if (row['日期']) row['日期'] = formatDate(row['日期']);
+            });
+
+            data = data.filter(row => row['日期'] && row['日期'].toString().includes('-'));
+            if (data.length === 0) return;
+
+            const headers = Object.keys(data[0]);
+            let categoryKey = headers.find(h => h === '模块' || h === '通道');
+            if (!categoryKey) return; 
+
+            const excludeKeys = ['日期', categoryKey, '负责人', '平均值'];
+            let metricKeys = headers.filter(h => !excludeKeys.includes(h) && h.trim() !== '');
+
+            createChartUI(sheetName, index, data, categoryKey, metricKeys);
+        }
+
+        function createChartUI(sheetName, index, data, categoryKey, metricKeys) {
+            const dashboard = document.getElementById('dashboard');
+            const cardId = `card-${index}`;
+            const chartId = `chart-${index}`;
+            const selectId = `select-${index}`;
+            const typeSelectId = `type-${index}`;
+            const checkboxClass = `cb-${index}`;
+
+            let allCategories = [...new Set(data.map(item => item[categoryKey]).filter(c => c))];
+            const optionsHtml = metricKeys.map(m => `<option value="${m}">${m}</option>`).join('');
+            const checkboxesHtml = allCategories.map(cat => `
+                <label title="${cat}">
+                    <input type="checkbox" class="${checkboxClass}" value="${cat}" checked> ${cat}
+                </label>
+            `).join('');
+
+            const cardHtml = `
+                <div class="chart-card" id="${cardId}">
+                    <div class="chart-header">
+                        <h2>📊 Sheet: ${sheetName}</h2>
+                        <div class="controls">
+                            <div>
+                                <label for="${typeSelectId}"><b>图表类型：</b></label>
+                                <select id="${typeSelectId}">
+                                    <option value="line">折线图 (趋势)</option>
+                                    <option value="bar">柱状图 (对比)</option>
+                                </select>
+                            </div>
+                            <div>
+                                <label for="${selectId}"><b>选择指标：</b></label>
+                                <select id="${selectId}">
+                                    ${optionsHtml}
+                                </select>
+                            </div>
+                        </div>
+                    </div>
+                    
+                    <div class="filter-section">
+                        <div class="filter-header">
+                            <h4>筛选对比范围 (${categoryKey})：</h4>
+                            <button class="filter-btn" onclick="toggleAll('${checkboxClass}', true)">全选</button>
+                            <button class="filter-btn" onclick="toggleAll('${checkboxClass}', false)">全不选</button>
+                        </div>
+                        <div class="checkbox-group" id="group-${index}">
+                            ${checkboxesHtml}
+                        </div>
+                    </div>
+
+                    <div class="chart-container" id="${chartId}"></div>
+                </div>
+            `;
+            dashboard.insertAdjacentHTML('beforeend', cardHtml);
+
+            const chartDom = document.getElementById(chartId);
+            const myChart = echarts.init(chartDom);
+
+            const updateCurrentChart = () => {
+                const selectedMetric = document.getElementById(selectId).value;
+                const selectedChartType = document.getElementById(typeSelectId).value;
+                const checkedBoxes = Array.from(document.querySelectorAll(`.${checkboxClass}:checked`));
+                const selectedCategories = checkedBoxes.map(cb => cb.value);
+
+                updateChart(myChart, data, categoryKey, selectedCategories, selectedMetric, sheetName, selectedChartType);
+            };
+
+            document.getElementById(selectId).addEventListener('change', updateCurrentChart);
+            document.getElementById(typeSelectId).addEventListener('change', updateCurrentChart);
+
+            document.querySelectorAll(`.${checkboxClass}`).forEach(cb => {
+                cb.addEventListener('change', updateCurrentChart);
+            });
+
+            if (metricKeys.length > 0) {
+                updateCurrentChart();
+            }
+
+            window.addEventListener('resize', () => myChart.resize());
+        }
+
+        function toggleAll(checkboxClass, state) {
+            document.querySelectorAll(`.${checkboxClass}`).forEach(cb => {
+                cb.checked = state;
+            });
+            if (document.querySelector(`.${checkboxClass}`)) {
+                document.querySelector(`.${checkboxClass}`).dispatchEvent(new Event('change'));
+            }
+        }
+
+        function updateChart(chartInstance, data, categoryKey, selectedCategories, metricKey, sheetName, chartType) {
+            let dates = [...new Set(data.map(item => item['日期']))].sort();
+
+            if (selectedCategories.length === 0) {
+                chartInstance.clear();
+                chartInstance.setOption({ title: { text: '请至少选择一个通道', left: 'center', top: 'center', textStyle: {color: '#999'} } }, true);
+                return;
+            }
+
+            // 判断是否是宏观栏目对比表
+            const isOverviewSheet = (sheetName === '横滑' || sheetName === '横滑分类');
+
+            const seriesData = selectedCategories.map((category, catIndex) => {
+                const categoryItems = data.filter(item => item[categoryKey] === category);
+                const lineData = dates.map(date => {
+                    const row = categoryItems.find(item => item['日期'] === date);
+                    if (row && row[metricKey] !== undefined && row[metricKey] !== "") {
+                        let val = parseTimeStr(row[metricKey]);
+                        return parseFloat(val) || 0;
+                    }
+                    return null;
+                });
+
+                let color = undefined;
+                let isMainHighlight = false; // 大栏目“热评”高亮
+                let isSubExp0 = false;       // exp0高亮
+                let isSubClick0 = false;     // click0高亮
+
+                if (isOverviewSheet) {
+                    // 场景1：大栏目对比，热评最显眼
+                    if (category.includes('热评')) {
+                        isMainHighlight = true;
+                        color = '#E74C3C'; // 独享正红发光
+                    } else if (category.includes('天下事')) {
+                        color = '#34495E'; // 深蓝灰
+                    } else if (category.includes('在现场')) {
+                        color = '#2ECC71'; // 纯绿
+                    } else if (category.includes('新闻加')) {
+                        color = '#9B59B6'; // 纯紫
+                    } else {
+                        color = standardPalette[catIndex % standardPalette.length];
+                    }
+                } else {
+                    // 场景2：ab 或 exfre 内部数据表，突出 exp0 和 click0，其余正常化
+                    const lowerCat = category.toLowerCase();
+                    if (lowerCat.includes('exp0') || lowerCat.includes('expfre0')) {
+                        isSubExp0 = true;
+                        color = '#1890FF'; // 曝光基准组：稳重科技蓝
+                    } else if (lowerCat.includes('click0')) {
+                        isSubClick0 = true;
+                        color = '#FA8C16'; // 点击基准组：活力落日橙
+                    } else {
+                        // 常规实验策略组，从标准色板中分配，完全差异化
+                        color = standardPalette[catIndex % standardPalette.length];
+                    }
+                }
+
+                let seriesConfig = {
+                    name: category,
+                    type: chartType,
+                    smooth: true,
+                    data: lineData,
+                    itemStyle: { color: color },
+                    // 设置层级关系，高亮项永远漂浮在普通线的最上方
+                    z: isMainHighlight ? 30 : (isSubExp0 || isSubClick0 ? 20 : 2)
+                };
+
+                // 折线图下的细化样式差异化
+                if (chartType === 'line') {
+                    if (isMainHighlight) {
+                        seriesConfig.symbolSize = 10;
+                        seriesConfig.lineStyle = { 
+                            width: 5, 
+                            shadowColor: 'rgba(231, 76, 60, 0.4)', 
+                            shadowBlur: 8 
+                        };
+                    } else if (isSubExp0 || isSubClick0) {
+                        seriesConfig.symbolSize = 8;
+                        seriesConfig.lineStyle = { width: 4 }; // 基准线加粗，方便和一般实验组对比
+                    } else {
+                        seriesConfig.symbolSize = 5;
+                        seriesConfig.lineStyle = { width: 2 }; // 普通内部策略组正常化
+                    }
+                }
+
+                return seriesConfig;
+            });
+
+            let isPercentage = seriesData.some(s => s.data.some(v => v !== null && v > 0 && v < 2 && !Number.isInteger(v)));
+
+            const option = {
+                tooltip: {
+                    trigger: 'axis',
+                    formatter: function(params) {
+                        let html = `<b>${params[0].axisValue}</b><br/>`;
+                        params.sort((a, b) => b.value - a.value).forEach(item => {
+                            if(item.value === null || item.value === undefined) return;
+                            let val = item.value;
+                            if (isPercentage && val <= 2) {
+                                val = (val * 100).toFixed(2) + '%';
+                            }
+                            
+                            // 在悬浮提示框中同步高亮标签
+                            let nameDisplay = item.seriesName;
+                            if (isOverviewSheet && item.seriesName.includes('热评')) {
+                                nameDisplay = `<span style="color:#E74C3C;font-weight:bold;">${item.seriesName} ★</span>`;
+                            } else if (!isOverviewSheet) {
+                                let low = item.seriesName.toLowerCase();
+                                if (low.includes('exp0') || low.includes('expfre0')) {
+                                    nameDisplay = `<span style="color:#1890FF;font-weight:bold;">${item.seriesName} (Base)</span>`;
+                                } else if (low.includes('click0')) {
+                                    nameDisplay = `<span style="color:#FA8C16;font-weight:bold;">${item.seriesName} (Base)</span>`;
+                                }
+                            }
+                            
+                            html += `${item.marker} ${nameDisplay}: <b>${val}</b><br/>`;
+                        });
+                        return html;
+                    }
+                },
+                legend: {
+                    data: selectedCategories,
+                    top: 'bottom',
+                    type: 'scroll'
+                },
+                grid: {
+                    left: '3%',
+                    right: '4%',
+                    bottom: '10%',
+                    containLabel: true
+                },
+                xAxis: {
+                    type: 'category',
+                    boundaryGap: chartType === 'bar' ? true : false,
+                    data: dates
+                },
+                yAxis: {
+                    type: 'value',
+                    axisLabel: {
+                        formatter: function (value) {
+                            return isPercentage && value <= 2 ? (value * 100).toFixed(0) + '%' : value;
+                        }
+                    }
+                },
+                series: seriesData
+            };
+
+            chartInstance.clear();
+            chartInstance.setOption(option, true);
+        }
+    </script>
+</body>
+</html>
